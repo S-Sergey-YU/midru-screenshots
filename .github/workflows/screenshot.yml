@@ -13,6 +13,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-python@v5
         with:
@@ -23,13 +25,65 @@ jobs:
           pip install playwright pillow
           playwright install chromium --with-deps
 
-      - name: Сделать скриншот
+      - name: Сделать скриншоты
         run: python screenshot.py
 
-      - name: Сохранить скриншот в репозиторий
+      - name: Сохранить скриншоты в репозиторий
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add screenshots/
-          git commit -m "Скриншот $(date +'%Y-%m-%d')" || echo "Новых файлов нет"
-          git push
+          git pull --rebase || true
+          if [ -d screenshots ]; then
+            git add screenshots/
+            if git diff --cached --quiet; then
+              echo "Новых скриншотов нет, коммит не нужен"
+            else
+              git commit -m "Скриншоты $(date +'%Y-%m-%d')"
+              git push
+            fi
+          else
+            echo "Папка screenshots не найдена — сохранять нечего"
+          fi
+
+      - name: Отправить скриншоты на почту
+        if: success()
+        shell: python
+        env:
+          MAIL_USER: ${{ secrets.MAIL_USER }}
+          MAIL_PASS: ${{ secrets.MAIL_PASS }}
+          MAIL_TO: ${{ secrets.MAIL_TO }}
+        run: |
+          import os, glob, smtplib, time
+          from email.message import EmailMessage
+
+          user = os.environ["MAIL_USER"]
+          password = os.environ["MAIL_PASS"]
+          to_list = [a.strip() for a in os.environ["MAIL_TO"].split(",") if a.strip()]
+
+          start = time.time() - 600          # файлы, созданные за последние 10 минут
+          shots = [f for f in glob.glob("screenshots/**/*.png", recursive=True)
+                   if os.path.getmtime(f) > start]
+
+          if not shots:
+              print("Новых скриншотов нет — письмо не отправляем")
+              raise SystemExit(0)
+
+          msg = EmailMessage()
+          msg["From"] = user
+          msg["To"] = ", ".join(to_list)
+          msg["Subject"] = f"Скриншоты сайтов ({len(shots)} шт.)"
+          msg.set_content("Еженедельные скриншоты во вложении.")
+
+          for path in shots:
+              with open(path, "rb") as f:
+                  msg.add_attachment(f.read(), maintype="image",
+                                     subtype="png", filename=os.path.basename(path))
+
+          server, port = ("smtp.gmail.com", 465) if "gmail.com" in user \
+                         else ("smtp.yandex.ru", 465)
+
+          with smtplib.SMTP_SSL(server, port) as smtp:
+              smtp.login(user, password)
+              smtp.send_message(msg)
+
+          print(f"Отправлено {len(shots)} файлов на {', '.join(to_list)}")
