@@ -5,7 +5,7 @@ import zoneinfo
 from PIL import Image, ImageDraw, ImageFont
 from playwright.sync_api import sync_playwright
 
-URL = "https://www.blsspainrussia.ru/moscow/"
+URL = "https://www.visametric.com/Russia/Germany/ru/p/sroki-rassmotrenia#collapse2"
 SAVE_DIR = pathlib.Path("screenshots")
 SAVE_DIR.mkdir(exist_ok=True)
 
