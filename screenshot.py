@@ -11,37 +11,47 @@ SITES = [
         "name": "bls_moscow",
         "url": "https://www.blsspainrussia.ru/moscow/",
         "cookie_ok": False,
+        "lang_texts": None,
+        "expand": None,
         "click_text": None,
-        "target_card": None,
+        "target_cards": None,
     },
     {
         "name": "visametric_de",
         "url": "https://www.visametric.com/Russia/Germany/ru/p/sroki-rassmotrenia",
         "cookie_ok": False,
+        "lang_texts": None,
         "expand": "#collapse2",
         "click_text": None,
-        "target_card": None,
+        "target_cards": None,
     },
     {
         "name": "Italy_1",
         "url": "https://italyvms.com/",
         "cookie_ok": False,
+        "lang_texts": None,
+        "expand": None,
         "click_text": "Да",
-        "target_card": None,
+        "target_cards": None,
     },
     {
         "name": "Italy_2",
         "url": "https://visa.almaviva-russia.ru/",
-        "cookie_ok": True,          # закрыть баннер «OK»
+        "cookie_ok": True,                                    # закрыть баннер «OK»
+        "lang_texts": ["Русский", "RU", "ru", "RUS"],         # вернуть русский язык
+        "expand": None,
         "click_text": None,
-        "target_card": "Processing visa time",  # карточка, которую нужно увидеть
+        "target_cards": ["Срок обработки заявок на визу",
+                         "Processing visa time"],             # нужная карточка (рус/англ)
     },
     {
         "name": "France",
         "url": "https://france-visas.gouv.fr/ru/la-demarche",
         "cookie_ok": False,
+        "lang_texts": None,
+        "expand": None,
         "click_text": None,
-        "target_card": None,
+        "target_cards": None,
     },
 ]
 
@@ -102,6 +112,40 @@ def expand_section(page, selector):
     """)
     page.wait_for_timeout(1000)
 
+def close_cookie_banner(page):
+    try:
+        page.get_by_text("OK", exact=True).click()
+        page.wait_for_timeout(1000)
+        print("Закрыл cookie-баннер")
+    except Exception:
+        print("Баннера «OK» нет — ок")
+
+def select_language(page, texts):
+    """Кликает по переключателю языка; если надпись не кликабельна — по её родителю."""
+    page.wait_for_timeout(2000)
+    for t in texts:
+        try:
+            els = page.get_by_text(t, exact=True)
+            for i in range(els.count()):
+                el = els.nth(i)
+                if el.is_visible():
+                    try:
+                        el.click()
+                        page.wait_for_timeout(2000)
+                        print(f"Выбрал язык: '{t}'")
+                        return
+                    except Exception:
+                        try:
+                            el.locator("xpath=..").click()
+                            page.wait_for_timeout(2000)
+                            print(f"Выбрал язык через родителя: '{t}'")
+                            return
+                        except Exception:
+                            pass
+        except Exception:
+            pass
+    print(f"Переключатель языка не нашёл среди {texts} — надеюсь на настройки браузера")
+
 def click_button_with_text(page, text):
     page.wait_for_timeout(2000)
     try:
@@ -117,28 +161,26 @@ def click_button_with_text(page, text):
         pass
     print(f"Кнопку '{text}' не нашёл — снимаю как есть")
 
-def close_cookie_banner(page):
-    try:
-        page.get_by_text("OK", exact=True).click()
-        page.wait_for_timeout(1000)
-        print("Закрыл cookie-баннер")
-    except Exception:
-        print("Баннера «OK» нет — ок")
+def swipe_to_card(page, target_texts, max_swipes=10):
+    """Листает карусель стрелкой, пока не станет видимой карточка с одним из текстов."""
+    def visible_target():
+        for t in target_texts:
+            try:
+                if page.get_by_text(t, exact=False).first.is_visible():
+                    return t
+            except Exception:
+                pass
+        return None
 
-def swipe_to_card(page, target_text, max_swipes=10):
-    """Листает карусель, пока не станет видимым элемент с заданным текстом."""
+    # Карточка уже видна — листать не нужно
+    t = visible_target()
+    if t:
+        print(f"Карточка «{t}» уже видна")
+        return
+
     for _ in range(max_swipes):
-        try:
-            el = page.get_by_text(target_text, exact=False).first
-            if el.is_visible():
-                print(f"Карточка «{target_text}» видна")
-                return
-        except Exception:
-            pass
-
         swiped = False
-        # Пробуем разные варианты кнопки «вправо»
-        for sel in [">", "[class*='next']", "[aria-label*='next']"]:
+        for sel in [">", "[class*='next']", "[aria-label*='next']", ".slick-next", ".owl-next"]:
             try:
                 ars = page.locator(sel)
                 for i in range(ars.count()):
@@ -155,8 +197,13 @@ def swipe_to_card(page, target_text, max_swipes=10):
         if not swiped:
             print("Кнопку переключения не нашли — останавливаемся")
             break
+
+        t = visible_target()
+        if t:
+            print(f"Карточка «{t}» видна")
+            return
     else:
-        print(f"Карточка «{target_text}» так и не появилась")
+        print(f"Карточку {target_texts} так и не нашли за {max_swipes} переключений")
 
 for site in SITES:
     name, url = site["name"], site["url"]
@@ -167,20 +214,32 @@ for site in SITES:
     try:
         with sync_playwright() as p:
             browser = p.chromium.launch(headless=True)
-            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            # «Русский пользователь»: многие сайты сами открываются на русском
+            page = browser.new_page(
+                viewport={"width": 1920, "height": 1080},
+                locale="ru-RU",
+                extra_http_headers={"Accept-Language": "ru-RU,ru;q=0.9,en;q=0.8"},
+            )
             page.goto(url, wait_until="networkidle", timeout=90000)
 
             if site.get("cookie_ok"):
                 close_cookie_banner(page)
 
-            if site.get("click_text"):
-                click_button_with_text(page, site["click_text"])
+            if site.get("lang_texts"):
+                select_language(page, site["lang_texts"])
 
             if site.get("expand"):
                 expand_section(page, site["expand"])
 
-            if site.get("target_card"):
-                swipe_to_card(page, site["target_card"])
+            if site.get("click_text"):
+                click_button_with_text(page, site["click_text"])
+
+            if site.get("target_cards"):
+                swipe_to_card(page, site["target_cards"])
+
+            # Диагностика в лог: какой язык у страницы в итоге
+            lang = page.evaluate("document.documentElement.lang || '(не указан)'")
+            print(f"{name}: язык страницы в HTML = {lang}")
 
             page.screenshot(path=str(filename), full_page=True)
             browser.close()
@@ -189,8 +248,8 @@ for site in SITES:
         img = draw_browser_bar(img, url)
         img = draw_stamp(img, now.strftime("%d.%m.%Y %H:%M"))
         img.save(filename)
-        print(f"✅ Скриншот сохранён: {filename}")
+        print(f"Скриншот сохранён: {filename}")
 
     except Exception as e:
-        print(f"❌ ОШИБКА на {name}: {e}")
+        print(f"ОШИБКА на {name}: {e}")
         print("Пропускаю этот сайт, продолжаю остальные")
