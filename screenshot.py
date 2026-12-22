@@ -10,6 +10,7 @@ SITES = [
     {
         "name": "bls_moscow",
         "url": "https://www.blsspainrussia.ru/moscow/",
+        "lang_texts": None,
         "expand": None,
         "slide_text": None,
         "click_text": None,
@@ -17,6 +18,7 @@ SITES = [
     {
         "name": "visametric_de",
         "url": "https://www.visametric.com/Russia/Germany/ru/p/sroki-rassmotrenia",
+        "lang_texts": None,
         "expand": "#collapse2",
         "slide_text": None,
         "click_text": None,
@@ -24,20 +26,23 @@ SITES = [
     {
         "name": "Italy_1",
         "url": "https://italyvms.com/",
+        "lang_texts": None,
         "expand": None,
         "slide_text": None,
-        "click_text": "Да",   # кликнуть по кнопке выбора филиала
+        "click_text": "Да",
     },
     {
         "name": "Italy_2",
         "url": "https://visa.almaviva-russia.ru/",
+        "lang_texts": ["Русский", "RU", "Russian"],  # выбор языка в правом верхнем углу
         "expand": None,
-        "slide_text": "45",
+        "slide_text": ["Срок обработки заявок на визу", "45"],  # целевая плашка
         "click_text": None,
     },
     {
         "name": "France",
         "url": "https://france-visas.gouv.fr/ru/la-demarche",
+        "lang_texts": None,
         "expand": None,
         "slide_text": None,
         "click_text": None,
@@ -111,20 +116,61 @@ def expand_section(page, selector):
     """)
     page.wait_for_timeout(1000)
 
-def show_slide_with_text(page, text, max_clicks=15):
-    """Листает карусель стрелками, пока в видимой части не появится текст."""
+def click_first_visible(page, texts):
+    """Кликает по первому видимому элементу с одним из текстов (выбор языка)."""
+    page.wait_for_timeout(2000)  # даём сайту дорисоваться
+
+    for t in texts:
+        try:
+            els = page.get_by_text(t, exact=True)
+            for i in range(els.count()):
+                el = els.nth(i)
+                if el.is_visible():
+                    el.click()
+                    page.wait_for_timeout(2000)  # ждём смену языка
+                    print(f"Выбрал язык: '{t}'")
+                    return
+        except Exception:
+            pass
+
+    print(f"Переключатель языка не нашёл среди {texts} — снимаю как есть")
+
+def show_slide_with_text(page, texts, max_clicks=15):
+    """Выбирает плашку карусели с нужным названием."""
+    if isinstance(texts, str):
+        texts = [texts]
+
+    # 1) Пробуем кликнуть прямо по названию плашки (часто это рабочая вкладка)
+    for t in texts:
+        try:
+            el = page.get_by_text(t, exact=True).first
+            if el.is_visible():
+                el.click()
+                page.wait_for_timeout(1500)
+                print(f"Кликнул по плашке '{t}'")
+                return
+        except Exception:
+            pass
+
+    # 2) Листаем карусель стрелками, пока нужный текст не станет видимым
     next_selectors = [
         ".slick-next", ".owl-next", ".swiper-button-next",
         ".carousel-control-next", "[class*='next']",
     ]
 
+    def any_text_visible():
+        for t in texts:
+            try:
+                if page.get_by_text(t, exact=True).first.is_visible():
+                    return True
+            except Exception:
+                pass
+        return False
+
     for _ in range(max_clicks):
-        try:
-            if page.locator(f"text={text}").first.is_visible():
-                print(f"Плашка с текстом '{text}' видна")
-                break
-        except Exception:
-            pass
+        if any_text_visible():
+            print(f"Плашка с текстом {texts} видна")
+            break
 
         clicked = False
         for sel in next_selectors:
@@ -147,26 +193,24 @@ def show_slide_with_text(page, text, max_clicks=15):
             print("Стрелок не нашёл — оставляю страницу как есть")
             break
     else:
-        print(f"Текст '{text}' так и не появился за {max_clicks} кликов")
+        print(f"Текст {texts} так и не появился за {max_clicks} кликов")
 
 def click_button_with_text(page, text):
     """Кликает по кнопке/ссылке с точным текстом (например, 'Да' в попапе)."""
-    page.wait_for_timeout(2000)  # даём попапу время появиться
+    page.wait_for_timeout(2000)
 
-    # Сначала ищем элемент, у которого текст ТОЧНО совпадает с искомым
     try:
         candidates = page.get_by_text(text, exact=True)
         for i in range(candidates.count()):
             el = candidates.nth(i)
             if el.is_visible():
                 el.click()
-                page.wait_for_timeout(2000)  # ждём, пока попап закроется
+                page.wait_for_timeout(2000)
                 print(f"Кликнул по '{text}'")
                 return
     except Exception:
         pass
 
-    # Запасной вариант: любая кнопка или ссылка, содержащая текст
     try:
         fallback = page.locator(f"button:has-text('{text}'), a:has-text('{text}')")
         for i in range(fallback.count()):
@@ -194,6 +238,8 @@ for site in SITES:
             page = browser.new_page(viewport={"width": 1920, "height": 1080})
             page.goto(url, wait_until="networkidle", timeout=90000)
 
+            if site.get("lang_texts"):
+                click_first_visible(page, site["lang_texts"])
             if site.get("expand"):
                 expand_section(page, site["expand"])
             if site.get("click_text"):
