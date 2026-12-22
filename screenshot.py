@@ -34,9 +34,9 @@ SITES = [
     {
         "name": "Italy_2",
         "url": "https://visa.almaviva-russia.ru/",
-        "lang_texts": ["Русский", "RU", "Russian"],  # выбор языка в правом верхнем углу
+        "lang_texts": ["Русский", "RU", "ru", "RUS", "Рус", "Russian"],
         "expand": None,
-        "slide_text": ["Срок обработки заявок на визу", "45"],  # целевая плашка
+        "slide_text": ["Срок обработки заявок на визу", "45"],
         "click_text": None,
     },
     {
@@ -116,8 +116,8 @@ def expand_section(page, selector):
     """)
     page.wait_for_timeout(1000)
 
-def click_first_visible(page, texts):
-    """Кликает по первому видимому элементу с одним из текстов (выбор языка)."""
+def select_language(page, texts):
+    """Кликает по переключателю языка; кликает и по родителю, если сам текст не кликабелен."""
     page.wait_for_timeout(2000)  # даём сайту дорисоваться
 
     for t in texts:
@@ -126,21 +126,32 @@ def click_first_visible(page, texts):
             for i in range(els.count()):
                 el = els.nth(i)
                 if el.is_visible():
-                    el.click()
-                    page.wait_for_timeout(2000)  # ждём смену языка
-                    print(f"Выбрал язык: '{t}'")
-                    return
+                    # Пробуем кликнуть по самому элементу...
+                    try:
+                        el.click(timeout=2000)
+                        page.wait_for_timeout(2000)
+                        print(f"Выбрал язык: '{t}'")
+                        return
+                    except Exception:
+                        # ...а если не кликабелен — по его родителю
+                        try:
+                            el.locator("xpath=..").click(timeout=2000)
+                            page.wait_for_timeout(2000)
+                            print(f"Выбрал язык через родителя: '{t}'")
+                            return
+                        except Exception:
+                            pass
         except Exception:
             pass
 
-    print(f"Переключатель языка не нашёл среди {texts} — снимаю как есть")
+    print(f"Переключатель языка не нашёл среди {texts} — надеюсь на настройки браузера")
 
 def show_slide_with_text(page, texts, max_clicks=15):
     """Выбирает плашку карусели с нужным названием."""
     if isinstance(texts, str):
         texts = [texts]
 
-    # 1) Пробуем кликнуть прямо по названию плашки (часто это рабочая вкладка)
+    # 1) Пробуем кликнуть прямо по названию плашки
     for t in texts:
         try:
             el = page.get_by_text(t, exact=True).first
@@ -235,17 +246,28 @@ for site in SITES:
     try:
         with sync_playwright() as p:
             browser = p.chromium.launch(headless=True)
-            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+
+            # Говорим браузеру, что мы «русский пользователь»:
+            # многие сайты выбирают язык по этим настройкам
+            page = browser.new_page(
+                viewport={"width": 1920, "height": 1080},
+                locale="ru-RU",
+                extra_http_headers={"Accept-Language": "ru-RU,ru;q=0.9,en;q=0.8"},
+            )
             page.goto(url, wait_until="networkidle", timeout=90000)
 
             if site.get("lang_texts"):
-                click_first_visible(page, site["lang_texts"])
+                select_language(page, site["lang_texts"])
             if site.get("expand"):
                 expand_section(page, site["expand"])
             if site.get("click_text"):
                 click_button_with_text(page, site["click_text"])
             if site.get("slide_text"):
                 show_slide_with_text(page, site["slide_text"])
+
+            # В лог: какой язык у страницы в итоге
+            lang = page.evaluate("document.documentElement.lang || '(не указан)'")
+            print(f"{name}: язык страницы в HTML = {lang}")
 
             page.screenshot(path=str(filename), full_page=True)
             browser.close()
