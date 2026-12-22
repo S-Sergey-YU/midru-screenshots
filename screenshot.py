@@ -8,13 +8,13 @@ from playwright.sync_api import sync_playwright
 # --- Список сайтов ---
 SITES = [
     {
-        "name": "bls_moscow",
+        "name": "Spain",
         "url": "https://www.blsspainrussia.ru/moscow/",
         "expand": None,
         "click_text": None,
     },
     {
-        "name": "visametric_de",
+        "name": "Germany",
         "url": "https://www.visametric.com/Russia/Germany/ru/p/sroki-rassmotrenia",
         "expand": "#collapse2",
         "click_text": None,
