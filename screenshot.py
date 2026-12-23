@@ -10,41 +10,11 @@ from playwright.sync_api import sync_playwright
 
 # --- Список сайтов ---
 SITES = [
-    {
-        "name": "Spain",
-        "url": "https://www.blsspainrussia.ru/moscow/",
-        "expand": None,
-        "click_text": None,
-        "mode": "weekly",
-    },
-    {
-        "name": "Germany",
-        "url": "https://www.visametric.com/Russia/Germany/ru/p/sroki-rassmotrenia",
-        "expand": "#collapse2",
-        "click_text": None,
-        "mode": "weekly",
-    },
-    {
-        "name": "Italy_1",
-        "url": "https://italyvms.com/",
-        "expand": None,
-        "click_text": "Да",
-        "mode": "weekly",
-    },
-    {
-        "name": "Italy_2",
-        "url": "https://visa.almaviva-russia.ru/communications/details?id=1",
-        "expand": None,
-        "click_text": None,
-        "mode": "weekly",
-    },
-    {
-        "name": "France",
-        "url": "https://france-visas.gouv.fr/ru/la-demarche",
-        "expand": None,
-        "click_text": None,
-        "mode": "weekly",
-    },
+    {"name": "Spain", "url": "https://www.blsspainrussia.ru/moscow/", "expand": None, "click_text": None, "mode": "weekly"},
+    {"name": "Germany", "url": "https://www.visametric.com/Russia/Germany/ru/p/sroki-rassmotrenia", "expand": "#collapse2", "click_text": None, "mode": "weekly"},
+    {"name": "Italy_1", "url": "https://italyvms.com/", "expand": None, "click_text": "Да", "mode": "weekly"},
+    {"name": "Italy_2", "url": "https://visa.almaviva-russia.ru/communications/details?id=1", "expand": None, "click_text": None, "mode": "weekly"},
+    {"name": "France", "url": "https://france-visas.gouv.fr/ru/la-demarche", "expand": None, "click_text": None, "mode": "weekly"},
     {
         "name": "Greece",
         "url": "https://ru-gr.gvcworld.eu/ru",
@@ -66,14 +36,8 @@ SITES = [
     },
     {
         "name": "United_Kingdom",
-        # В адресной строке скриншота покажем оригинальный адрес,
-        # а открывать будем переведённую Google-версию
         "url": "https://www.gov.uk/standard-visitor/apply-standard-visitor-visa",
-        "nav_url": (
-            "https://www-gov-uk.translate.goog/standard-visitor/apply-standard-visitor-visa"
-            "?_x_tr_sl=en&_x_tr_tl=ru&_x_tr_hl=ru"
-        ),
-        "extra_wait": 5,       # даём переводчику время отрендерить страницу
+        "extra_wait": 5,
         "expand": None,
         "click_text": None,
         "mode": "monthly",
@@ -138,6 +102,18 @@ def draw_stamp(img, text):
     img = Image.alpha_composite(img.convert("RGBA"), overlay)
     ImageDraw.Draw(img).text((x, y), text, font=font, fill=(255, 255, 255))
     return img.convert("RGB")
+
+def cleanup_dir(dir_path: pathlib.Path, keep: int = 5):
+    if not dir_path.exists():
+        return
+    files = sorted(dir_path.glob("*.png"), key=lambda f: f.stat().st_mtime)
+    to_delete = files[:-keep] if len(files) > keep else []
+    for f in to_delete:
+        try:
+            f.unlink()
+            print(f"[{dir_path.name}] удалён: {f.name}")
+        except Exception as e:
+            print(f"[{dir_path.name}] не удалось удалить {f.name}: {e}")
 
 def expand_section(page, selector):
     try:
@@ -231,7 +207,6 @@ ARROW_JS = """
 """
 
 def cycle_to_text(page, needle, max_steps=25):
-    """Кликает стрелку 'вперёд', пока в верхней полосе не появится needle."""
     if band_has_text(page, needle):
         print(f"Текст '{needle}' уже в ленте — снимаем сразу")
         return True
@@ -245,7 +220,6 @@ def cycle_to_text(page, needle, max_steps=25):
         moved = False
         width = page.viewport_size["width"]
 
-        # Сначала стрелки справа («вперёд»), затем слева
         for side in ("right", "left"):
             for p in points:
                 if side == "right" and p["x"] <= width / 2:
@@ -265,7 +239,6 @@ def cycle_to_text(page, needle, max_steps=25):
             if moved:
                 break
 
-        # Запасной способ — клавиатура
         if not moved:
             try:
                 page.keyboard.press("ArrowRight")
@@ -292,8 +265,6 @@ for site in sites:
     out_dir.mkdir(parents=True, exist_ok=True)
     filename = out_dir / f"{name}_{timestamp}.png"
     engine = site.get("engine", "chromium")
-    # Открываем nav_url, если задан (например, Google-перевод), иначе оригинал
-    nav_url = site.get("nav_url", url)
 
     try:
         with sync_playwright() as p:
@@ -316,7 +287,7 @@ for site in sites:
             )
             page.add_init_script(STEALTH_JS)
 
-            page.goto(nav_url, wait_until="domcontentloaded", timeout=90000)
+            page.goto(url, wait_until="domcontentloaded", timeout=90000)
             human_pause(3, 6)
             page.wait_for_load_state("networkidle", timeout=60000)
 
@@ -345,20 +316,20 @@ for site in sites:
             if "Access Denied" in body_text or "Web Page Blocked" in body_text:
                 print(f"{name}: ПОХОЖЕ, СТРАНИЦА ЗАБЛОКИРОВАНА WAF")
 
-            # Диагностика перевода: есть ли русская «шапка» переведённой страницы
-            if site.get("nav_url"):
-                sample = page.evaluate("document.body ? document.body.innerText.slice(0, 300) : ''")
-                print(f"{name}: начало текста страницы: {sample[:150]!r}")
-
             page.screenshot(path=str(filename), full_page=True)
             browser.close()
 
+        if not filename.exists():
+            print(f"{name}: файл не создан — пропускаем")
+            continue
+
         img = Image.open(filename).convert("RGB")
-        img = draw_browser_bar(img, url)   # в адресной строке — оригинальный URL
+        img = draw_browser_bar(img, url)
         img = draw_stamp(img, now.strftime("%d.%m.%Y %H:%M"))
         img.save(filename)
         print(f"Скриншот сохранён: {filename}")
         saved_files.append(str(filename))
+        cleanup_dir(out_dir, keep=5)
 
     except Exception as e:
         print(f"ОШИБКА на {name}: {e}")
