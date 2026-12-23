@@ -44,3 +44,39 @@ jobs:
           else
             echo "Папка screenshots не найдена — сохранять нечего"
           fi
+
+      - name: Отправить скриншоты в Telegram
+        if: success()
+        env:
+          TG_TOKEN: ${{ secrets.TG_TOKEN }}
+          TG_CHAT: ${{ secrets.TG_CHAT }}
+        run: |
+          pip install requests
+          python - <<'EOF'
+          import os, glob, requests
+
+          token = os.environ["TG_TOKEN"].strip()
+          chat = os.environ["TG_CHAT"].strip()
+
+          files = sorted(glob.glob("screenshots/**/*.png", recursive=True))
+          if not files:
+              print("Скриншотов нет — в Telegram нечего отправлять")
+              raise SystemExit(0)
+
+          ok = 0
+          for path in files:
+              with open(path, "rb") as f:
+                  r = requests.post(
+                      f"https://api.telegram.org/bot{token}/sendPhoto",
+                      data={"chat_id": chat},
+                      files={"photo": f},
+                      timeout=120,
+                  )
+              print(f"{path} -> {r.status_code}")
+              if r.status_code == 200:
+                  ok += 1
+              else:
+                  print(r.text)
+
+          print(f"Отправлено {ok} из {len(files)}")
+          EOF
