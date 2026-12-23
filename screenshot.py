@@ -1,4 +1,6 @@
 import sys
+import random
+import time
 import datetime
 import pathlib
 import zoneinfo
@@ -49,6 +51,8 @@ SITES = [
         "expand": None,
         "click_text": None,
         "mode": "weekly",
+        "extra_wait": 10,      # греем паузу: WAF сайта проверяет поведение
+        "engine": "firefox",   # другой TLS-отпечаток — меньше похоже на бота
     },
     {
         "name": "Japan",
@@ -70,7 +74,6 @@ BASE_DIR = pathlib.Path("screenshots")
 now = datetime.datetime.now(zoneinfo.ZoneInfo("Europe/Moscow"))
 timestamp = now.strftime("%Y-%m-%d_%H-%M")
 
-# Режим запуска: weekly (по умолчанию) или monthly
 mode = sys.argv[1] if len(sys.argv) > 1 else "weekly"
 if mode not in ("weekly", "monthly"):
     raise SystemExit(f"Неизвестный режим: {mode}. Доступны: weekly, monthly")
@@ -78,6 +81,20 @@ if mode not in ("weekly", "monthly"):
 sites = [s for s in SITES if s["mode"] == mode]
 
 FONT_PATH = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+
+# Реалистичный User-Agent свежей версии Chrome под Linux
+USER_AGENT = (
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
+
+# Скрипт, маскирующий автоматизацию: убирает webdriver и прочие метки
+STEALTH_JS = """
+    Object.defineProperty(navigator, 'webdriver', {get: () => undefined});
+    Object.defineProperty(navigator, 'languages', {get: () => ['ru-RU', 'ru', 'en']});
+    Object.defineProperty(navigator, 'plugins', {get: () => [1, 2, 3, 4, 5]});
+    window.chrome = {runtime: {}};
+"""
 
 def get_font(size):
     try:
@@ -145,6 +162,9 @@ def click_button_with_text(page, text):
         pass
     print(f"Кнопку '{text}' не нашёл — снимаю как есть")
 
+def human_pause(lo=1.0, hi=3.0):
+    time.sleep(random.uniform(lo, hi))
+
 saved_files = []
 
 for site in sites:
@@ -152,18 +172,40 @@ for site in sites:
     out_dir = BASE_DIR / name
     out_dir.mkdir(parents=True, exist_ok=True)
     filename = out_dir / f"{name}_{timestamp}.png"
+    engine = site.get("engine", "chromium")
 
     try:
         with sync_playwright() as p:
-            browser = p.chromium.launch(headless=True)
-            # «Русский пользователь»: сайты, которые сами выбирают язык,
-            # откроются на русском
+            if engine == "firefox":
+                browser = p.firefox.launch(headless=True)
+            else:
+                browser = p.chromium.launch(
+                    headless=True,
+                    args=[
+                        "--disable-blink-features=AutomationControlled",
+                        "--no-sandbox",
+                        "--disable-dev-shm-usage",
+                    ],
+                )
             page = browser.new_page(
                 viewport={"width": 1920, "height": 1080},
                 locale="ru-RU",
+                user_agent=USER_AGENT,
                 extra_http_headers={"Accept-Language": "ru-RU,ru;q=0.9,en;q=0.8"},
             )
-            page.goto(url, wait_until="networkidle", timeout=90000)
+            page.add_init_script(STEALTH_JS)
+
+            page.goto(url, wait_until="domcontentloaded", timeout=90000)
+            human_pause(3, 6)                      # пауза как у живого пользователя
+            page.wait_for_load_state("networkidle", timeout=60000)
+
+            # Дополнительная выдержка для сайтов с антибот-проверкой
+            if site.get("extra_wait"):
+                human_pause(site["extra_wait"], site["extra_wait"] + 5)
+                # лёгкий «скролл мышью» — WAF любит видеть активность
+                page.mouse.wheel(0, 400)
+                human_pause(1, 2)
+                page.mouse.wheel(0, -200)
 
             if site.get("expand"):
                 expand_section(page, site["expand"])
@@ -171,9 +213,14 @@ for site in sites:
             if site.get("click_text"):
                 click_button_with_text(page, site["click_text"])
 
-            # Диагностика: какой язык у страницы в итоге
             lang = page.evaluate("document.documentElement.lang || '(не указан)'")
-            print(f"{name}: язык страницы в HTML = {lang}")
+            title = page.title()
+            print(f"{name}: язык={lang}, заголовок={title!r}")
+
+            # Диагностика блокировки: если в тексте страницы видна заглушка — сообщим
+            body_text = page.evaluate("document.body ? document.body.innerText.slice(0, 500) : ''")
+            if "Web Page Blocked" in body_text or "Access Denied" in body_text:
+                print(f"{name}: ПОХОЖЕ, СТРАНИЦА ЗАБЛОКИРОВАНА WAF")
 
             page.screenshot(path=str(filename), full_page=True)
             browser.close()
@@ -189,7 +236,6 @@ for site in sites:
         print(f"ОШИБКА на {name}: {e}")
         print("Пропускаю этот сайт, продолжаю остальные")
 
-# Список сделанных скриншотов — его читает шаг отправки в Telegram
 with open("shots_list.txt", "w", encoding="utf-8") as f:
     f.write("\n".join(saved_files))
 print(f"Готово: {len(saved_files)} скриншотов, режим {mode}")
