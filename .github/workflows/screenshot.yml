@@ -43,7 +43,7 @@ jobs:
       - name: Установка зависимостей
         run: |
           pip install playwright pillow requests
-          playwright install chromium --with-deps
+          playwright install chromium firefox --with-deps
 
       - name: Сделать скриншоты
         run: python screenshot.py ${{ steps.mode.outputs.mode }}
