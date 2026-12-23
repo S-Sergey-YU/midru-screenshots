@@ -73,7 +73,7 @@ jobs:
         run: |
           pip install requests
           python - <<'EOF'
-          import os, requests
+          import os, time, requests
           from datetime import datetime, timedelta, timezone
 
           token = os.environ["TG_TOKEN"].strip()
@@ -81,6 +81,28 @@ jobs:
 
           moscow = timezone(timedelta(hours=3))
           date_str = datetime.now(moscow).strftime("%Y-%m-%d")
+
+          def post(url, **kwargs):
+              # до 4 попыток с растущей паузой: 5, 10, 15 секунд
+              last_err = None
+              for attempt in range(1, 5):
+                  try:
+                      r = requests.post(url, timeout=180, **kwargs)
+                      if r.status_code in (200, 201):
+                          return r
+                      if r.status_code == 429:
+                          wait = int(r.json().get("parameters", {}).get("retry_after", 10))
+                          print(f"429, жду {wait} сек")
+                          time.sleep(wait + 1)
+                          continue
+                      print(f"Ответ API: {r.status_code} {r.text[:300]}")
+                      return r
+                  except requests.RequestException as e:
+                      last_err = e
+                      print(f"Попытка {attempt} не удалась: {e}; пауза…")
+                      time.sleep(5 * attempt)
+              print(f"Все попытки исчерпаны: {last_err}")
+              return None
 
           try:
               with open("shots_list.txt", encoding="utf-8") as f:
@@ -92,28 +114,31 @@ jobs:
               print("Скриншотов нет — в Telegram нечего отправлять")
               raise SystemExit(0)
 
-          caption = f"Скриншоты за {date_str}"
-          r = requests.post(
+          # Текст-подпись
+          post(
               f"https://api.telegram.org/bot{token}/sendMessage",
-              json={"chat_id": chat, "text": caption},
-              timeout=60,
+              json={"chat_id": chat, "text": f"Скриншоты за {date_str}"},
           )
-          print(f"Текст -> {r.status_code}")
 
           ok = 0
           for path in files:
-              with open(path, "rb") as f:
-                  r = requests.post(
-                      f"https://api.telegram.org/bot{token}/sendPhoto",
-                      data={"chat_id": chat},
-                      files={"photo": f},
-                      timeout=120,
-                  )
-              print(f"{path} -> {r.status_code}")
-              if r.status_code == 200:
-                  ok += 1
+              for _ in range(3):  # до 3 заходов на один файл
+                  with open(path, "rb") as fobj:
+                      r = post(
+                          f"https://api.telegram.org/bot{token}/sendPhoto",
+                          data={"chat_id": chat},
+                          files={"photo": fobj},
+                      )
+                  if r is not None and r.status_code == 200:
+                      ok += 1
+                      print(f"{path} -> 200")
+                      break
+                  time.sleep(5)
               else:
-                  print(r.text)
+                  print(f"НЕ ОТПРАВЛЕНО: {path}")
 
           print(f"Отправлено {ok} из {len(files)} фото")
+          if ok < len(files):
+              print("Часть фото не дошла — см. логи выше")
+              raise SystemExit(0)  # не валим прогон: скриншоты уже сохранены
           EOF
