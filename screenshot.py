@@ -62,6 +62,8 @@ SITES = [
         "expand": None,
         "click_text": None,
         "mode": "monthly",
+        "extra_wait": 8,       # Akamai на входе — тоже греем
+        "engine": "firefox",   # тот же рецепт, что спас Грецию
     },
     {
         "name": "United_Kingdom",
@@ -316,7 +318,7 @@ for site in sites:
                 human_pause(1, 2)
                 page.mouse.wheel(0, -200)
                 # после скролла вернуть вид в самое начало,
-                # чтобы красная лента была в кадре
+                # чтобы верх страницы был в кадре
                 page.evaluate("window.scrollTo(0, 0)")
                 page.wait_for_timeout(1000)
 
@@ -332,6 +334,11 @@ for site in sites:
             lang = page.evaluate("document.documentElement.lang || '(не указан)'")
             title = page.title()
             print(f"{name}: язык={lang}, заголовок={title!r}")
+
+            # Диагностика блокировок WAF — прямо в лог Actions
+            body_text = page.evaluate("document.body ? document.body.innerText.slice(0, 600) : ''")
+            if "Access Denied" in body_text or "Web Page Blocked" in body_text:
+                print(f"{name}: ПОХОЖЕ, СТРАНИЦА ЗАБЛОКИРОВАНА WAF")
 
             page.screenshot(path=str(filename), full_page=True)
             browser.close()
