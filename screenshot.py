@@ -53,6 +53,7 @@ SITES = [
         "mode": "weekly",
         "extra_wait": 10,      # греем паузу: WAF сайта проверяет поведение
         "engine": "firefox",   # другой TLS-отпечаток — меньше похоже на бота
+        "until_text": "СРОК РАССМОТРЕНИЯ",  # листать карусель до этого текста
     },
     {
         "name": "Japan",
@@ -165,6 +166,68 @@ def click_button_with_text(page, text):
 def human_pause(lo=1.0, hi=3.0):
     time.sleep(random.uniform(lo, hi))
 
+def page_has_text(page, needle):
+    return page.evaluate(
+        "(n) => document.body && document.body.innerText.toLowerCase().includes(n.toLowerCase())",
+        needle,
+    )
+
+def cycle_to_text(page, needle, max_steps=15):
+    """Жмёт стрелку карусели 'вперёд', пока на странице не появится needle."""
+    if page_has_text(page, needle):
+        print(f"Текст '{needle}' уже на странице — карусель не трогаю")
+        return
+
+    # Типовые селекторы стрелки «вперёд» у популярных слайдеров
+    next_selectors = [
+        ".swiper-button-next",
+        ".slick-next",
+        ".owl-next",
+        ".carousel-control-next",
+        ".n2-ss-next",
+        'button[aria-label*="next" i]',
+        'a[aria-label*="next" i]',
+        '[class*="next" i][class*="arrow" i]',
+        '[class*="next" i][class*="btn" i]',
+        '[class*="arrow" i][class*="right" i]',
+    ]
+
+    for step in range(1, max_steps + 1):
+        clicked = False
+        for sel in next_selectors:
+            try:
+                els = page.locator(sel)
+                count = min(els.count(), 5)
+                for i in range(count):
+                    el = els.nth(i)
+                    if el.is_visible():
+                        el.click()
+                        page.wait_for_timeout(1500)
+                        clicked = True
+                        break
+            except Exception:
+                continue
+            if clicked:
+                break
+
+        if not clicked:
+            # Запасной способ: стрелка вправо с клавиатуры
+            try:
+                page.keyboard.press("ArrowRight")
+                page.wait_for_timeout(1500)
+                clicked = True
+            except Exception:
+                pass
+
+        if page_has_text(page, needle):
+            print(f"Карусель докручена за {step} шаг(ов), текст найден")
+            return
+        if not clicked:
+            print(f"Стрелку не нашёл и клавиша не сработала — снимаю как есть")
+            return
+
+    print(f"Прокрутил {max_steps} слайдов, но '{needle}' не нашёл — снимаю как есть")
+
 saved_files = []
 
 for site in sites:
@@ -196,16 +259,17 @@ for site in sites:
             page.add_init_script(STEALTH_JS)
 
             page.goto(url, wait_until="domcontentloaded", timeout=90000)
-            human_pause(3, 6)                      # пауза как у живого пользователя
+            human_pause(3, 6)
             page.wait_for_load_state("networkidle", timeout=60000)
 
-            # Дополнительная выдержка для сайтов с антибот-проверкой
             if site.get("extra_wait"):
                 human_pause(site["extra_wait"], site["extra_wait"] + 5)
-                # лёгкий «скролл мышью» — WAF любит видеть активность
                 page.mouse.wheel(0, 400)
                 human_pause(1, 2)
                 page.mouse.wheel(0, -200)
+
+            if site.get("until_text"):
+                cycle_to_text(page, site["until_text"])
 
             if site.get("expand"):
                 expand_section(page, site["expand"])
@@ -217,7 +281,6 @@ for site in sites:
             title = page.title()
             print(f"{name}: язык={lang}, заголовок={title!r}")
 
-            # Диагностика блокировки: если в тексте страницы видна заглушка — сообщим
             body_text = page.evaluate("document.body ? document.body.innerText.slice(0, 500) : ''")
             if "Web Page Blocked" in body_text or "Access Denied" in body_text:
                 print(f"{name}: ПОХОЖЕ, СТРАНИЦА ЗАБЛОКИРОВАНА WAF")
