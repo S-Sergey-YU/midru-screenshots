@@ -1,3 +1,4 @@
+import sys
 import datetime
 import pathlib
 import zoneinfo
@@ -12,36 +13,69 @@ SITES = [
         "url": "https://www.blsspainrussia.ru/moscow/",
         "expand": None,
         "click_text": None,
+        "mode": "weekly",
     },
     {
         "name": "Germany",
         "url": "https://www.visametric.com/Russia/Germany/ru/p/sroki-rassmotrenia",
         "expand": "#collapse2",
         "click_text": None,
+        "mode": "weekly",
     },
     {
         "name": "Italy_1",
         "url": "https://italyvms.com/",
         "expand": None,
         "click_text": "Да",
+        "mode": "weekly",
     },
     {
         "name": "Italy_2",
         "url": "https://visa.almaviva-russia.ru/communications/details?id=1",
         "expand": None,
         "click_text": None,
+        "mode": "weekly",
     },
     {
         "name": "France",
         "url": "https://france-visas.gouv.fr/ru/la-demarche",
         "expand": None,
         "click_text": None,
+        "mode": "weekly",
+    },
+    {
+        "name": "Greece",
+        "url": "https://ru-gr.gvcworld.eu/ru",
+        "expand": None,
+        "click_text": None,
+        "mode": "weekly",
+    },
+    {
+        "name": "Japan",
+        "url": "https://www.ru.emb-japan.go.jp/itpr_ru/visainfo.html",
+        "expand": None,
+        "click_text": None,
+        "mode": "monthly",
+    },
+    {
+        "name": "United_Kingdom",
+        "url": "https://www.gov.uk/standard-visitor/apply-standard-visitor-visa",
+        "expand": None,
+        "click_text": None,
+        "mode": "monthly",
     },
 ]
 
 BASE_DIR = pathlib.Path("screenshots")
 now = datetime.datetime.now(zoneinfo.ZoneInfo("Europe/Moscow"))
 timestamp = now.strftime("%Y-%m-%d_%H-%M")
+
+# Режим запуска: weekly (по умолчанию) или monthly
+mode = sys.argv[1] if len(sys.argv) > 1 else "weekly"
+if mode not in ("weekly", "monthly"):
+    raise SystemExit(f"Неизвестный режим: {mode}. Доступны: weekly, monthly")
+
+sites = [s for s in SITES if s["mode"] == mode]
 
 FONT_PATH = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 
@@ -111,7 +145,9 @@ def click_button_with_text(page, text):
         pass
     print(f"Кнопку '{text}' не нашёл — снимаю как есть")
 
-for site in SITES:
+saved_files = []
+
+for site in sites:
     name, url = site["name"], site["url"]
     out_dir = BASE_DIR / name
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -147,7 +183,13 @@ for site in SITES:
         img = draw_stamp(img, now.strftime("%d.%m.%Y %H:%M"))
         img.save(filename)
         print(f"Скриншот сохранён: {filename}")
+        saved_files.append(str(filename))
 
     except Exception as e:
         print(f"ОШИБКА на {name}: {e}")
         print("Пропускаю этот сайт, продолжаю остальные")
+
+# Список сделанных скриншотов — его читает шаг отправки в Telegram
+with open("shots_list.txt", "w", encoding="utf-8") as f:
+    f.write("\n".join(saved_files))
+print(f"Готово: {len(saved_files)} скриншотов, режим {mode}")
