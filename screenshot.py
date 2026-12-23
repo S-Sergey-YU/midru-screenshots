@@ -23,7 +23,8 @@ SITES = [
         "mode": "weekly",
         "extra_wait": 10,
         "engine": "firefox",
-        "until_text": "СРОК РАССМОТРЕНИЯ",
+        # Ищем именно слайд про 45 дней — а не просто упоминание срока
+        "until_text": "45 ДНЕЙ",
     },
     {
         "name": "Japan",
@@ -155,8 +156,11 @@ def click_button_with_text(page, text):
 def human_pause(lo=1.0, hi=3.0):
     time.sleep(random.uniform(lo, hi))
 
-# Текст верхней полосы страницы (первые 170 пикселей) —
-# там живут объявления красной ленты, независимо от разметки сайта
+# Текст верхней полосы страницы — ТОЛЬКО реально видимые элементы.
+# Раньше в проверку попадал скрытый текст неактивных слайдов карусели,
+# из-за чего скрипт считал нужный слайд найденным и снимал не тот кадр.
+# checkVisibility отсекает opacity:0 / visibility:hidden / display:none,
+# проверка по left/right отсекает слайды, сдвинутые transform'ом за экран.
 BAND_TEXT_JS = """
 () => {
     const parts = [];
@@ -165,8 +169,21 @@ BAND_TEXT_JS = """
         const r = el.getBoundingClientRect();
         if (r.top < -10 || r.top > 170) continue;
         if (r.height <= 0 || r.width <= 0) continue;
-        const style = window.getComputedStyle(el);
-        if (style.display === 'none' || style.visibility === 'hidden') continue;
+        if (r.right <= 0 || r.left >= window.innerWidth) continue;
+        let visible = true;
+        if (el.checkVisibility) {
+            visible = el.checkVisibility({
+                opacityProperty: true,
+                visibilityProperty: true,
+                contentVisibilityAuto: true,
+            });
+        } else {
+            const style = window.getComputedStyle(el);
+            visible = style.display !== 'none'
+                && style.visibility !== 'hidden'
+                && parseFloat(style.opacity || '1') > 0.05;
+        }
+        if (!visible) continue;
         const t = (el.textContent || '').trim();
         if (t && el.children.length === 0) {
             parts.push(t);
@@ -180,7 +197,7 @@ def band_text(page):
     return page.evaluate(BAND_TEXT_JS)
 
 def band_has_text(page, needle):
-    return needle.toLowerCase() if False else needle.lower() in (band_text(page) or "").lower()
+    return needle.lower() in (band_text(page) or "").lower()
 
 # Ищем маленькие кликабельные элементы у краёв верхней части страницы —
 # стрелки ленты объявлений, независимо от того, как они названы в коде
@@ -212,10 +229,34 @@ ARROW_JS = """
 }
 """
 
-def cycle_to_text(page, needle, max_steps=25):
+# Останавливаем автопрокрутку каруселей (Swiper и похожие), чтобы найденный
+# слайд не сменился, пока делается скриншот
+PAUSE_CAROUSEL_JS = """
+() => {
+    let stopped = 0;
+    for (const el of document.querySelectorAll('[class*="swiper"], [class*="carousel"], [class*="slider"]')) {
+        if (el.swiper && el.swiper.autoplay) {
+            try { el.swiper.autoplay.stop(); stopped += 1; } catch (e) {}
+        }
+    }
+    return stopped;
+}
+"""
+
+def pause_carousels(page):
+    try:
+        stopped = page.evaluate(PAUSE_CAROUSEL_JS)
+        if stopped:
+            print(f"Автопрокрутка остановлена у {stopped} каруселей")
+    except Exception:
+        pass
+
+def cycle_to_text(page, needle, max_steps=30):
     """Кликает стрелку 'вперёд', пока в верхней полосе не появится needle."""
     if band_has_text(page, needle):
         print(f"Текст '{needle}' уже в ленте — снимаем сразу")
+        pause_carousels(page)
+        page.wait_for_timeout(2000)
         return True
 
     for step in range(1, max_steps + 1):
@@ -239,6 +280,8 @@ def cycle_to_text(page, needle, max_steps=25):
                     page.wait_for_timeout(2000)
                     if band_has_text(page, needle):
                         print(f"Целевой слайд в ленте найден на шаге {step} (клик по {p['cls']})")
+                        pause_carousels(page)
+                        page.wait_for_timeout(2000)  # даём анимации слайда доиграть
                         return True
                     moved = True
                     break
@@ -254,6 +297,8 @@ def cycle_to_text(page, needle, max_steps=25):
                 page.wait_for_timeout(2000)
                 if band_has_text(page, needle):
                     print(f"Целевой слайд в ленте найден на шаге {step} (ArrowRight)")
+                    pause_carousels(page)
+                    page.wait_for_timeout(2000)
                     return True
                 moved = True
             except Exception:
