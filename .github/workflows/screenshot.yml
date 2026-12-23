@@ -102,11 +102,11 @@ jobs:
               print("Скриншотов нет — отправлять нечего")
               raise SystemExit(0)
 
-          def post(url, **kwargs):
+          def post(url, extra_timeout=180, **kwargs):
               last_err = None
               for attempt in range(1, 5):
                   try:
-                      r = requests.post(url, timeout=180, **kwargs)
+                      r = requests.post(url, timeout=extra_timeout, **kwargs)
                       if r.status_code in (200, 201):
                           return r
                       if r.status_code == 429:
@@ -126,20 +126,72 @@ jobs:
               print(f"Все попытки исчерпаны: {last_err}")
               return None
 
-          post(f"https://api.telegram.org/bot{token}/sendMessage", json={"chat_id": chat, "text": f"Скриншоты за {date_str}"})
+          post(
+              f"https://api.telegram.org/bot{token}/sendMessage",
+              json={"chat_id": chat, "text": f"Скриншоты за {date_str}"},
+          )
 
           ok = 0
           for path in files:
               if not os.path.exists(path):
                   print(f"Файл не найден: {path}")
                   continue
-              with open(path, "rb") as fobj:
-                  r = post(f"https://api.telegram.org/bot{token}/sendPhoto", data={"chat_id": chat}, files={"photo": fobj})
-              if r is not None and r.status_code == 200:
-                  ok += 1
-                  print(f"{os.path.basename(path)} -> 200")
-              else:
-                  print(f"{os.path.basename(path)} -> не отправлено")
+
+              size_mb = os.path.getsize(path) / (1024 * 1024)
+              print(f"{os.path.basename(path)}: {size_mb:.1f} МБ")
+
+              send_path = path
+              # Если файл больше 45 МБ — ужмём, иначе Telegram его не примет
+              if size_mb > 45:
+                  try:
+                      from PIL import Image
+                      img = Image.open(path).convert("RGB")
+                      w, h = img.size
+                      scale = 1400 / w
+                      img = img.resize((1400, int(h * scale)), Image.LANCZOS)
+                      send_path = path.replace(".png", "_small.png")
+                      img.save(send_path, optimize=True)
+                      print(f"  сжат до {os.path.getsize(send_path) / (1024 * 1024):.1f} МБ")
+                  except Exception as e:
+                      print(f"  сжать не удалось: {e}")
+
+              sent = False
+              for attempt in range(3):
+                  r = None
+                  try:
+                      with open(send_path, "rb") as fobj:
+                          # sendDocument вместо sendPhoto — Telegram не сжимает файл,
+                          # текст на скриншоте остаётся резким
+                          r = post(
+                              f"https://api.telegram.org/bot{token}/sendDocument",
+                              extra_timeout=600,
+                              data={
+                                  "chat_id": chat,
+                                  "caption": os.path.basename(path),
+                              },
+                              files={"document": fobj},
+                          )
+                  except Exception as e:
+                      print(f"  попытка {attempt + 1}: ошибка запроса: {e}")
+
+                  if r is not None and r.status_code == 200:
+                      ok += 1
+                      sent = True
+                      print(f"{os.path.basename(path)} -> 200")
+                      break
+
+                  if r is not None and r.status_code not in (500, 502, 503, 504):
+                      # Не сетевая ошибка — повторять бессмысленно, причина уже в логе
+                      break
+                  time.sleep(10)
+
+              if not sent:
+                  resp = getattr(r, "text", "")[:300] if r is not None else "ответа нет (таймаут?)"
+                  print(f"НЕ ОТПРАВЛЕНО: {os.path.basename(path)} — {resp}")
+
+              # Убираем временную сжатую копию, если создавали
+              if send_path != path and os.path.exists(send_path):
+                  os.remove(send_path)
 
           print(f"Отправлено: {ok} из {len(files)}")
           EOF
