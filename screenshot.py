@@ -51,9 +51,8 @@ SITES = [
         "expand": None,
         "click_text": None,
         "mode": "weekly",
-        "extra_wait": 10,      # греем паузу: WAF сайта проверяет поведение
-        "engine": "firefox",   # другой TLS-отпечаток — меньше похоже на бота
-        # Ищем текст только в верхней красной ленте объявлений
+        "extra_wait": 10,
+        "engine": "firefox",
         "until_text": "СРОК РАССМОТРЕНИЯ",
     },
     {
@@ -62,12 +61,19 @@ SITES = [
         "expand": None,
         "click_text": None,
         "mode": "monthly",
-        "extra_wait": 8,       # Akamai на входе — тоже греем
-        "engine": "firefox",   # тот же рецепт, что спас Грецию
+        "extra_wait": 8,
+        "engine": "firefox",
     },
     {
         "name": "United_Kingdom",
+        # В адресной строке скриншота покажем оригинальный адрес,
+        # а открывать будем переведённую Google-версию
         "url": "https://www.gov.uk/standard-visitor/apply-standard-visitor-visa",
+        "nav_url": (
+            "https://www-gov-uk.translate.goog/standard-visitor/apply-standard-visitor-visa"
+            "?_x_tr_sl=en&_x_tr_tl=ru&_x_tr_hl=ru"
+        ),
+        "extra_wait": 5,       # даём переводчику время отрендерить страницу
         "expand": None,
         "click_text": None,
         "mode": "monthly",
@@ -286,6 +292,8 @@ for site in sites:
     out_dir.mkdir(parents=True, exist_ok=True)
     filename = out_dir / f"{name}_{timestamp}.png"
     engine = site.get("engine", "chromium")
+    # Открываем nav_url, если задан (например, Google-перевод), иначе оригинал
+    nav_url = site.get("nav_url", url)
 
     try:
         with sync_playwright() as p:
@@ -308,7 +316,7 @@ for site in sites:
             )
             page.add_init_script(STEALTH_JS)
 
-            page.goto(url, wait_until="domcontentloaded", timeout=90000)
+            page.goto(nav_url, wait_until="domcontentloaded", timeout=90000)
             human_pause(3, 6)
             page.wait_for_load_state("networkidle", timeout=60000)
 
@@ -317,8 +325,6 @@ for site in sites:
                 page.mouse.wheel(0, 400)
                 human_pause(1, 2)
                 page.mouse.wheel(0, -200)
-                # после скролла вернуть вид в самое начало,
-                # чтобы верх страницы был в кадре
                 page.evaluate("window.scrollTo(0, 0)")
                 page.wait_for_timeout(1000)
 
@@ -335,16 +341,20 @@ for site in sites:
             title = page.title()
             print(f"{name}: язык={lang}, заголовок={title!r}")
 
-            # Диагностика блокировок WAF — прямо в лог Actions
             body_text = page.evaluate("document.body ? document.body.innerText.slice(0, 600) : ''")
             if "Access Denied" in body_text or "Web Page Blocked" in body_text:
                 print(f"{name}: ПОХОЖЕ, СТРАНИЦА ЗАБЛОКИРОВАНА WAF")
+
+            # Диагностика перевода: есть ли русская «шапка» переведённой страницы
+            if site.get("nav_url"):
+                sample = page.evaluate("document.body ? document.body.innerText.slice(0, 300) : ''")
+                print(f"{name}: начало текста страницы: {sample[:150]!r}")
 
             page.screenshot(path=str(filename), full_page=True)
             browser.close()
 
         img = Image.open(filename).convert("RGB")
-        img = draw_browser_bar(img, url)
+        img = draw_browser_bar(img, url)   # в адресной строке — оригинальный URL
         img = draw_stamp(img, now.strftime("%d.%m.%Y %H:%M"))
         img.save(filename)
         print(f"Скриншот сохранён: {filename}")
