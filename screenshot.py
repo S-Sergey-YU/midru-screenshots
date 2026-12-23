@@ -53,7 +53,8 @@ SITES = [
         "mode": "weekly",
         "extra_wait": 10,      # греем паузу: WAF сайта проверяет поведение
         "engine": "firefox",   # другой TLS-отпечаток — меньше похоже на бота
-        "until_text": "СРОК РАССМОТРЕНИЯ",  # листать карусель до этого текста
+        # Ищем текст только в верхней красной ленте объявлений
+        "until_text": "СРОК РАССМОТРЕНИЯ",
     },
     {
         "name": "Japan",
@@ -83,13 +84,11 @@ sites = [s for s in SITES if s["mode"] == mode]
 
 FONT_PATH = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 
-# Реалистичный User-Agent свежей версии Chrome под Linux
 USER_AGENT = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
 
-# Скрипт, маскирующий автоматизацию: убирает webdriver и прочие метки
 STEALTH_JS = """
     Object.defineProperty(navigator, 'webdriver', {get: () => undefined});
     Object.defineProperty(navigator, 'languages', {get: () => ['ru-RU', 'ru', 'en']});
@@ -166,67 +165,116 @@ def click_button_with_text(page, text):
 def human_pause(lo=1.0, hi=3.0):
     time.sleep(random.uniform(lo, hi))
 
-def page_has_text(page, needle):
-    return page.evaluate(
-        "(n) => document.body && document.body.innerText.toLowerCase().includes(n.toLowerCase())",
-        needle,
-    )
+# Текст верхней полосы страницы (первые 170 пикселей) —
+# там живут объявления красной ленты, независимо от разметки сайта
+BAND_TEXT_JS = """
+() => {
+    const parts = [];
+    const all = document.querySelectorAll('body *');
+    for (const el of all) {
+        const r = el.getBoundingClientRect();
+        if (r.top < -10 || r.top > 170) continue;
+        if (r.height <= 0 || r.width <= 0) continue;
+        const style = window.getComputedStyle(el);
+        if (style.display === 'none' || style.visibility === 'hidden') continue;
+        const t = (el.textContent || '').trim();
+        if (t && el.children.length === 0) {
+            parts.push(t);
+        }
+    }
+    return parts.join(' | ').slice(0, 2000);
+}
+"""
 
-def cycle_to_text(page, needle, max_steps=15):
-    """Жмёт стрелку карусели 'вперёд', пока на странице не появится needle."""
-    if page_has_text(page, needle):
-        print(f"Текст '{needle}' уже на странице — карусель не трогаю")
-        return
+def band_text(page):
+    return page.evaluate(BAND_TEXT_JS)
 
-    # Типовые селекторы стрелки «вперёд» у популярных слайдеров
-    next_selectors = [
-        ".swiper-button-next",
-        ".slick-next",
-        ".owl-next",
-        ".carousel-control-next",
-        ".n2-ss-next",
-        'button[aria-label*="next" i]',
-        'a[aria-label*="next" i]',
-        '[class*="next" i][class*="arrow" i]',
-        '[class*="next" i][class*="btn" i]',
-        '[class*="arrow" i][class*="right" i]',
-    ]
+def band_has_text(page, needle):
+    return needle.lower() in (band_text(page) or "").lower()
+
+# Ищем маленькие кликабельные элементы у краёв верхней части страницы —
+# стрелки ленты объявлений, независимо от того, как они названы в коде
+ARROW_JS = """
+() => {
+    const out = [];
+    const all = document.querySelectorAll('a, button, div, span, i, svg');
+    for (const el of all) {
+        const r = el.getBoundingClientRect();
+        if (r.width < 8 || r.height < 8 || r.width > 90 || r.height > 90) continue;
+        if (r.top < -50 || r.top > 350) continue;
+        const nearLeft = r.left <= 120;
+        const nearRight = (window.innerWidth - r.right) <= 120;
+        if (!nearLeft && !nearRight) continue;
+        const cls = (typeof el.className === 'string' ? el.className : (el.className && el.className.baseVal) || '');
+        const id = el.id || '';
+        const aria = el.getAttribute('aria-label') || '';
+        const mark = (cls + ' ' + id + ' ' + aria).toLowerCase();
+        if (/next|prev|arrow|carousel|slider|slide|chevron|control|nav|angle|left|right/i.test(mark)
+            || el.tagName === 'BUTTON' || el.tagName === 'A') {
+            out.push({
+                x: Math.round(r.left + r.width / 2),
+                y: Math.round(r.top + r.height / 2),
+                cls: ((cls || el.tagName) + '|' + id + '|' + aria).slice(0, 80),
+            });
+        }
+    }
+    return out;
+}
+"""
+
+def cycle_to_text(page, needle, max_steps=25):
+    """Кликает стрелку 'вперёд', пока в верхней полосе не появится needle."""
+    if band_has_text(page, needle):
+        print(f"Текст '{needle}' уже в ленте — снимаем сразу")
+        return True
 
     for step in range(1, max_steps + 1):
-        clicked = False
-        for sel in next_selectors:
-            try:
-                els = page.locator(sel)
-                count = min(els.count(), 5)
-                for i in range(count):
-                    el = els.nth(i)
-                    if el.is_visible():
-                        el.click()
-                        page.wait_for_timeout(1500)
-                        clicked = True
-                        break
-            except Exception:
-                continue
-            if clicked:
+        points = page.evaluate(ARROW_JS)
+        print(f"Шаг {step}: стрелок найдено {len(points)}"
+              + (": " + "; ".join(p["cls"] for p in points[:8]) if points else ""))
+        print(f"  лента сейчас: {band_text(page)[:150]!r}")
+
+        moved = False
+        width = page.viewport_size["width"]
+
+        # Сначала стрелки справа («вперёд»), затем слева
+        for side in ("right", "left"):
+            for p in points:
+                if side == "right" and p["x"] <= width / 2:
+                    continue
+                if side == "left" and p["x"] > width / 2:
+                    continue
+                try:
+                    page.mouse.click(p["x"], p["y"])
+                    page.wait_for_timeout(2000)
+                    if band_has_text(page, needle):
+                        print(f"Целевой слайд в ленте найден на шаге {step} (клик по {p['cls']})")
+                        return True
+                    moved = True
+                    break
+                except Exception:
+                    continue
+            if moved:
                 break
 
-        if not clicked:
-            # Запасной способ: стрелка вправо с клавиатуры
+        # Запасной способ — клавиатура
+        if not moved:
             try:
                 page.keyboard.press("ArrowRight")
-                page.wait_for_timeout(1500)
-                clicked = True
+                page.wait_for_timeout(2000)
+                if band_has_text(page, needle):
+                    print(f"Целевой слайд в ленте найден на шаге {step} (ArrowRight)")
+                    return True
+                moved = True
             except Exception:
                 pass
 
-        if page_has_text(page, needle):
-            print(f"Карусель докручена за {step} шаг(ов), текст найден")
-            return
-        if not clicked:
-            print(f"Стрелку не нашёл и клавиша не сработала — снимаю как есть")
-            return
+        if not moved:
+            print("Стрелки не нашлись — снимаю страницу как есть")
+            return False
 
-    print(f"Прокрутил {max_steps} слайдов, но '{needle}' не нашёл — снимаю как есть")
+    print(f"Прошёл {max_steps} шагов, но '{needle}' в ленте не появился — снимаю как есть")
+    return False
 
 saved_files = []
 
@@ -267,6 +315,10 @@ for site in sites:
                 page.mouse.wheel(0, 400)
                 human_pause(1, 2)
                 page.mouse.wheel(0, -200)
+                # после скролла вернуть вид в самое начало,
+                # чтобы красная лента была в кадре
+                page.evaluate("window.scrollTo(0, 0)")
+                page.wait_for_timeout(1000)
 
             if site.get("until_text"):
                 cycle_to_text(page, site["until_text"])
@@ -280,10 +332,6 @@ for site in sites:
             lang = page.evaluate("document.documentElement.lang || '(не указан)'")
             title = page.title()
             print(f"{name}: язык={lang}, заголовок={title!r}")
-
-            body_text = page.evaluate("document.body ? document.body.innerText.slice(0, 500) : ''")
-            if "Web Page Blocked" in body_text or "Access Denied" in body_text:
-                print(f"{name}: ПОХОЖЕ, СТРАНИЦА ЗАБЛОКИРОВАНА WAF")
 
             page.screenshot(path=str(filename), full_page=True)
             browser.close()
