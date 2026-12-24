@@ -14,7 +14,20 @@ SITES = [
     {"name": "Germany", "url": "https://www.visametric.com/Russia/Germany/ru/p/sroki-rassmotrenia", "expand": "#collapse2", "click_text": None, "mode": "weekly"},
     {"name": "Italy_1", "url": "https://italyvms.com/", "expand": None, "click_text": "Да", "mode": "weekly"},
     {"name": "Italy_2", "url": "https://visa.almaviva-russia.ru/communications/details?id=1", "expand": None, "click_text": None, "mode": "weekly"},
-    {"name": "France", "url": "https://france-visas.gouv.fr/ru/la-demarche", "expand": None, "click_text": None, "mode": "weekly"},
+    {
+        "name": "France",
+        # Сайт за Cloudflare, который режет запросы с серверов GitHub Actions.
+        # Открываем через прокси Google-переводчика — как для UK
+        "url": "https://france-visas.gouv.fr/ru/la-demarche",
+        "nav_url": (
+            "https://france-visas-gouv-fr.translate.goog/ru/la-demarche"
+            "?_x_tr_sl=auto&_x_tr_tl=ru&_x_tr_hl=ru"
+        ),
+        "extra_wait": 5,
+        "expand": None,
+        "click_text": None,
+        "mode": "weekly",
+    },
     {
         "name": "Greece",
         "url": "https://ru-gr.gvcworld.eu/ru",
@@ -113,7 +126,10 @@ def draw_stamp(img, text):
 def cleanup_dir(dir_path: pathlib.Path, keep: int = 5):
     if not dir_path.exists():
         return
-    files = sorted(dir_path.glob("*.png"), key=lambda f: f.stat().st_mtime)
+    files = sorted(
+        list(dir_path.glob("*.png")) + list(dir_path.glob("*.jpg")),
+        key=lambda f: f.stat().st_mtime,
+    )
     to_delete = files[:-keep] if len(files) > keep else []
     for f in to_delete:
         try:
@@ -183,7 +199,6 @@ def try_pass_cloudflare(page, name, max_wait=90):
     clicked = False
 
     while time.time() < deadline:
-        # Пытаемся кликнуть чекбокс в виджете Turnstile (маленький iframe)
         if not clicked:
             try:
                 for frame_el in page.query_selector_all("iframe"):
@@ -192,7 +207,6 @@ def try_pass_cloudflare(page, name, max_wait=90):
                         continue
                     # виджет проверки — маленький прямоугольник
                     if 150 <= box["width"] <= 400 and 40 <= box["height"] <= 220:
-                        # чекбокс — в левой части виджета
                         page.mouse.click(box["x"] + 30, box["y"] + box["height"] / 2)
                         clicked = True
                         print(f"{name}: клик по области проверки ({box['width']:.0f}x{box['height']:.0f})")
@@ -452,6 +466,17 @@ for site in sites:
         img = draw_stamp(img, now.strftime("%d.%m.%Y %H:%M"))
         img.save(filename)
         print(f"Скриншот сохранён: {filename}")
+
+        # Длинные страницы дают огромный PNG. Если файл подступает к лимиту
+        # Telegram (50 МБ), пересохраняем в JPEG — размер падает в разы
+        if filename.stat().st_size > 40 * 1024 * 1024:
+            jpg = filename.with_suffix(".jpg")
+            img.save(jpg, quality=80, optimize=True)
+            filename.unlink()
+            filename = jpg
+            print(f"PNG больше 40 МБ — пересохранил в JPEG: {jpg.name} "
+                  f"({jpg.stat().st_size / (1024 * 1024):.1f} МБ)")
+
         saved_files.append(str(filename))
         cleanup_dir(out_dir, keep=5)  # оставляем 5 самых свежих скринов
 
