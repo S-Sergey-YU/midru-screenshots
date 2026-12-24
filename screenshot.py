@@ -156,9 +156,59 @@ def click_button_with_text(page, text):
 def human_pause(lo=1.0, hi=3.0):
     time.sleep(random.uniform(lo, hi))
 
+# --- Распознавание страницы проверки Cloudflare ---
+CHALLENGE_MARKERS = [
+    "one moment please",
+    "just a moment",
+    "erreur 503",
+    "checking if the site connection is secure",
+    "подтвердите, что вы человек",
+]
+
+def page_is_challenge(page):
+    try:
+        body = page.evaluate("document.body ? document.body.innerText.toLowerCase() : ''")
+    except Exception:
+        return False
+    return any(m in body for m in CHALLENGE_MARKERS)
+
+def try_pass_cloudflare(page, name, max_wait=90):
+    """Если сайт отдал страницу проверки Cloudflare — ждём автопрохождения
+    и пробуем кликнуть чекбокс Turnstile. Возвращает True, если проверка позади."""
+    if not page_is_challenge(page):
+        return True
+
+    print(f"{name}: Cloudflare-проверка — жду до {max_wait} с и пробую кликнуть чекбокс")
+    deadline = time.time() + max_wait
+    clicked = False
+
+    while time.time() < deadline:
+        # Пытаемся кликнуть чекбокс в виджете Turnstile (маленький iframe)
+        if not clicked:
+            try:
+                for frame_el in page.query_selector_all("iframe"):
+                    box = frame_el.bounding_box()
+                    if not box:
+                        continue
+                    # виджет проверки — маленький прямоугольник
+                    if 150 <= box["width"] <= 400 and 40 <= box["height"] <= 220:
+                        # чекбокс — в левой части виджета
+                        page.mouse.click(box["x"] + 30, box["y"] + box["height"] / 2)
+                        clicked = True
+                        print(f"{name}: клик по области проверки ({box['width']:.0f}x{box['height']:.0f})")
+                        break
+            except Exception as e:
+                print(f"{name}: клик по чекбоксу не вышел: {e}")
+
+        page.wait_for_timeout(5000)
+        if not page_is_challenge(page):
+            print(f"{name}: проверка Cloudflare пройдена")
+            return True
+
+    print(f"{name}: Cloudflare не пройден за {max_wait} с")
+    return False
+
 # Текст верхней полосы страницы — ТОЛЬКО реально видимые элементы.
-# Раньше в проверку попадал скрытый текст неактивных слайдов карусели,
-# из-за чего скрипт считал нужный слайд найденным и снимал не тот кадр.
 # checkVisibility отсекает opacity:0 / visibility:hidden / display:none,
 # проверка по left/right отсекает слайды, сдвинутые transform'ом за экран.
 BAND_TEXT_JS = """
@@ -345,6 +395,12 @@ for site in sites:
 
             page.goto(nav_url, wait_until="domcontentloaded", timeout=90000)
             human_pause(3, 6)
+
+            # Сайт за Cloudflare (как france-visas.gouv.fr) может отдать страницу
+            # проверки вместо контента. Ждём и пробуем пройти её до ожидания сети.
+            if not try_pass_cloudflare(page, name):
+                print(f"{name}: на скрине будет страница проверки Cloudflare")
+
             # Сеть на некоторых сайтах (например, france-visas.gouv.fr) постоянно
             # шумит фоновыми запросами, и networkidle может не наступить вовсе.
             # Не падаем: если за 30 секунд «тишина» не случилась — снимаем как есть.
