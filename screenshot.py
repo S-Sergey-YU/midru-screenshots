@@ -10,12 +10,12 @@ from playwright.sync_api import sync_playwright
 
 # --- Список сайтов ---
 SITES = [
-    {"name": "Spain", "url": "https://www.blsspainrussia.ru/moscow/", "expand": None, "click_text": None, "mode": "weekly"},
-    {"name": "Germany", "url": "https://www.visametric.com/Russia/Germany/ru/p/sroki-rassmotrenia", "expand": "#collapse2", "click_text": None, "mode": "weekly"},
-    {"name": "Italy_1", "url": "https://italyvms.com/", "expand": None, "click_text": "Да", "mode": "weekly"},
-    {"name": "Italy_2", "url": "https://visa.almaviva-russia.ru/communications/details?id=1", "expand": None, "click_text": None, "mode": "weekly"},
+    {"name": "Испания", "url": "https://www.blsspainrussia.ru/moscow/", "expand": None, "click_text": None, "mode": "weekly"},
+    {"name": "Германия", "url": "https://www.visametric.com/Russia/Germany/ru/p/sroki-rassmotrenia", "expand": "#collapse2", "click_text": None, "mode": "weekly"},
+    {"name": "Италия_1", "url": "https://italyvms.com/", "expand": None, "click_text": "Да", "mode": "weekly"},
+    {"name": "Италия_2", "url": "https://visa.almaviva-russia.ru/communications/details?id=1", "expand": None, "click_text": None, "mode": "weekly"},
     {
-        "name": "France",
+        "name": "Франция",
         # Сайт за Cloudflare. Google-прокси для него не работает, открываем оригинал:
         # если проверка не пройдётся — на скрине будет страница блокировки
         "url": "https://france-visas.gouv.fr/ru/la-demarche",
@@ -25,7 +25,7 @@ SITES = [
         "mode": "weekly",
     },
     {
-        "name": "Greece",
+        "name": "Греция",
         "url": "https://ru-gr.gvcworld.eu/ru",
         "expand": None,
         "click_text": None,
@@ -36,7 +36,7 @@ SITES = [
         "until_text": "45 ДНЕЙ",
     },
     {
-        "name": "Japan",
+        "name": "Япония",
         "url": "https://www.ru.emb-japan.go.jp/itpr_ru/visainfo.html",
         "expand": None,
         "click_text": None,
@@ -45,7 +45,7 @@ SITES = [
         "engine": "firefox",
     },
     {
-        "name": "United_Kingdom",
+        "name": "Великобритания",
         # В адресной строке скриншота — оригинальный адрес,
         # открываем переведённую Google-версию
         "url": "https://www.gov.uk/standard-visitor/apply-standard-visitor-visa",
