@@ -66,7 +66,7 @@ jobs:
             echo "Папка screenshots не найдена — сохранять нечего"
           fi
 
-      - name: Отправить скриншоты в Telegram
+      - name: Отправить скриншоты архивом в Telegram
         if: success()
         env:
           TG_TOKEN: ${{ secrets.TG_TOKEN }}
@@ -74,7 +74,7 @@ jobs:
         run: |
           pip install requests
           python - <<'EOF'
-          import os, time, requests
+          import os, time, zipfile, requests
           from datetime import datetime, timedelta, timezone
 
           token = os.environ.get("TG_TOKEN", "").strip()
@@ -86,6 +86,7 @@ jobs:
 
           moscow = timezone(timedelta(hours=3))
           date_str = datetime.now(moscow).strftime("%Y-%m-%d")
+          archive_name = f"Скриншоты_{date_str}.zip"
 
           try:
               with open("shots_list.txt", encoding="utf-8") as f:
@@ -101,6 +102,25 @@ jobs:
           if not files:
               print("Скриншотов нет — отправлять нечего")
               raise SystemExit(0)
+
+          # Собираем архив: внутри — папка каждой страны и её скрин
+          added = 0
+          with zipfile.ZipFile(archive_name, "w", zipfile.ZIP_DEFLATED) as zf:
+              for path in files:
+                  if not os.path.exists(path):
+                      print(f"Файл не найден, пропускаю: {path}")
+                      continue
+                  # путь вида screenshots/Страна/файл.png сохраняем как есть,
+                  # чтобы внутри архива была структура по папкам
+                  zf.write(path, path)
+                  added += 1
+
+          if added == 0:
+              print("В архив не попал ни один файл — отправлять нечего")
+              raise SystemExit(0)
+
+          size_mb = os.path.getsize(archive_name) / (1024 * 1024)
+          print(f"Архив собран: {archive_name} ({added} файлов, {size_mb:.1f} МБ)")
 
           def post(url, extra_timeout=180, **kwargs):
               last_err = None
@@ -126,72 +146,39 @@ jobs:
               print(f"Все попытки исчерпаны: {last_err}")
               return None
 
-          post(
-              f"https://api.telegram.org/bot{token}/sendMessage",
-              json={"chat_id": chat, "text": f"Скриншоты за {date_str}"},
-          )
+          sent = False
+          for attempt in range(3):
+              r = None
+              try:
+                  with open(archive_name, "rb") as fobj:
+                      # sendDocument — Telegram не сжимает файл
+                      r = post(
+                          f"https://api.telegram.org/bot{token}/sendDocument",
+                          extra_timeout=600,
+                          data={
+                              "chat_id": chat,
+                              "caption": f"Скриншоты за {date_str} ({added} файлов)",
+                          },
+                          files={"document": fobj},
+                      )
+              except Exception as e:
+                  print(f"  попытка {attempt + 1}: ошибка запроса: {e}")
 
-          ok = 0
-          for path in files:
-              if not os.path.exists(path):
-                  print(f"Файл не найден: {path}")
-                  continue
+              if r is not None and r.status_code == 200:
+                  sent = True
+                  print(f"{archive_name} -> 200")
+                  break
 
-              size_mb = os.path.getsize(path) / (1024 * 1024)
-              print(f"{os.path.basename(path)}: {size_mb:.1f} МБ")
+              if r is not None and r.status_code not in (500, 502, 503, 504):
+                  # Не сетевая ошибка — повторять бессмысленно, причина уже в логе
+                  break
+              time.sleep(10)
 
-              send_path = path
-              # Если файл больше 45 МБ — ужмём, иначе Telegram его не примет
-              if size_mb > 45:
-                  try:
-                      from PIL import Image
-                      img = Image.open(path).convert("RGB")
-                      w, h = img.size
-                      scale = 1400 / w
-                      img = img.resize((1400, int(h * scale)), Image.LANCZOS)
-                      send_path = path.replace(".png", "_small.png")
-                      img.save(send_path, optimize=True)
-                      print(f"  сжат до {os.path.getsize(send_path) / (1024 * 1024):.1f} МБ")
-                  except Exception as e:
-                      print(f"  сжать не удалось: {e}")
+          if not sent:
+              resp = getattr(r, "text", "")[:300] if r is not None else "ответа нет (таймаут?)"
+              print(f"НЕ ОТПРАВЛЕНО: {archive_name} — {resp}")
+          else:
+              os.remove(archive_name)
 
-              sent = False
-              for attempt in range(3):
-                  r = None
-                  try:
-                      with open(send_path, "rb") as fobj:
-                          # sendDocument вместо sendPhoto — Telegram не сжимает файл,
-                          # текст на скриншоте остаётся резким
-                          r = post(
-                              f"https://api.telegram.org/bot{token}/sendDocument",
-                              extra_timeout=600,
-                              data={
-                                  "chat_id": chat,
-                                  "caption": os.path.basename(path),
-                              },
-                              files={"document": fobj},
-                          )
-                  except Exception as e:
-                      print(f"  попытка {attempt + 1}: ошибка запроса: {e}")
-
-                  if r is not None and r.status_code == 200:
-                      ok += 1
-                      sent = True
-                      print(f"{os.path.basename(path)} -> 200")
-                      break
-
-                  if r is not None and r.status_code not in (500, 502, 503, 504):
-                      # Не сетевая ошибка — повторять бессмысленно, причина уже в логе
-                      break
-                  time.sleep(10)
-
-              if not sent:
-                  resp = getattr(r, "text", "")[:300] if r is not None else "ответа нет (таймаут?)"
-                  print(f"НЕ ОТПРАВЛЕНО: {os.path.basename(path)} — {resp}")
-
-              # Убираем временную сжатую копию, если создавали
-              if send_path != path and os.path.exists(send_path):
-                  os.remove(send_path)
-
-          print(f"Отправлено: {ok} из {len(files)}")
+          print("Готово")
           EOF
