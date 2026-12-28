@@ -2,17 +2,15 @@ name: Screenshot
 
 on:
   workflow_dispatch:
-    inputs:
-      mode:
-        description: "Какие сайты снимать"
-        type: choice
-        options: [weekly, monthly]
-        default: weekly
   schedule:
-    - cron: "2-59/5 * * * *"    # ВРЕМЕННО: каждые 5 минут, минуты 2,7,12,... — в обход круглых слотов
+    - cron: "2-59/9 * * * *"    # ВРЕМЕННО: каждые 9 минут (минуты 2,11,20,29,38,47,56) — тест расписания
 
 permissions:
   contents: write
+
+concurrency:
+  group: screenshot
+  cancel-in-progress: false
 
 jobs:
   screenshot:
@@ -26,30 +24,13 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Определить режим
-        id: mode
-        run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            # Ручной запуск — берём режим из поля формы
-            echo "mode=${{ inputs.mode }}" >> "$GITHUB_OUTPUT"
-          else
-            # Запуск по расписанию: 1-е число — monthly, остальные дни — weekly
-            DAY_OF_MONTH=$(date +%d)
-            if [ "$DAY_OF_MONTH" = "01" ]; then
-              echo "mode=monthly" >> "$GITHUB_OUTPUT"
-            else
-              echo "mode=weekly" >> "$GITHUB_OUTPUT"
-            fi
-          fi
-          echo "Определён режим: ${{ steps.mode.outputs.mode }}"
-
       - name: Установка зависимостей
         run: |
           pip install playwright pillow requests
           playwright install chromium firefox --with-deps
 
       - name: Сделать скриншоты
-        run: python screenshot.py ${{ steps.mode.outputs.mode }}
+        run: python screenshot.py
 
       - name: Сохранить скриншоты в репозиторий
         run: |
@@ -61,7 +42,7 @@ jobs:
             if git diff --cached --quiet; then
               echo "Новых скриншотов нет, коммит не нужен"
             else
-              git commit -m "Скриншоты (${{ steps.mode.outputs.mode }}) $(date +'%Y-%m-%d')"
+              git commit -m "Скриншоты $(date +'%Y-%m-%d %H:%M')"
               git push || true
               echo "Коммит выполнен (или попытка сделана)"
             fi
