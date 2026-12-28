@@ -9,8 +9,7 @@ on:
         options: [weekly, monthly]
         default: weekly
   schedule:
-    - cron: "17 6 * * 1"
-    - cron: "17 6 1 * *"
+    - cron: "*/15 * * * *"    # ВРЕМЕННО: каждые 15 минут, для проверки
 
 permissions:
   contents: write
@@ -30,15 +29,19 @@ jobs:
       - name: Определить режим
         id: mode
         run: |
-          if [ "${{ github.event_name }}" = "schedule" ]; then
-            if [ "${{ github.event.schedule }}" = "17 6 1 * *" ]; then
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            # Ручной запуск — берём режим из поля формы
+            echo "mode=${{ inputs.mode }}" >> "$GITHUB_OUTPUT"
+          else
+            # Запуск по расписанию: 1-е число — monthly, остальные дни — weekly
+            DAY_OF_MONTH=$(date +%d)
+            if [ "$DAY_OF_MONTH" = "01" ]; then
               echo "mode=monthly" >> "$GITHUB_OUTPUT"
             else
               echo "mode=weekly" >> "$GITHUB_OUTPUT"
             fi
-          else
-            echo "mode=${{ inputs.mode }}" >> "$GITHUB_OUTPUT"
           fi
+          echo "Определён режим: ${{ steps.mode.outputs.mode }}"
 
       - name: Установка зависимостей
         run: |
