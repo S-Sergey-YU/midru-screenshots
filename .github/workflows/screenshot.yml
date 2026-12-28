@@ -1,12 +1,11 @@
 name: Screenshot
 
 on:
-  workflow_dispatch:
-  schedule:
-    - cron: "2-59/9 * * * *"    # ВРЕМЕННО: каждые 9 минут (минуты 2,11,20,29,38,47,56) — тест расписания
+  workflow_dispatch:   # точка входа: один ручной запуск включает цепочку
 
 permissions:
   contents: write
+  actions: write       # право перезапускать самого себя
 
 concurrency:
   group: screenshot
@@ -87,15 +86,12 @@ jobs:
               print("Скриншотов нет — отправлять нечего")
               raise SystemExit(0)
 
-          # Собираем архив: внутри — папка каждой страны и её скрин
           added = 0
           with zipfile.ZipFile(archive_name, "w", zipfile.ZIP_DEFLATED) as zf:
               for path in files:
                   if not os.path.exists(path):
                       print(f"Файл не найден, пропускаю: {path}")
                       continue
-                  # путь вида screenshots/Страна/файл.png сохраняем как есть,
-                  # чтобы внутри архива была структура по папкам
                   zf.write(path, path)
                   added += 1
 
@@ -135,7 +131,6 @@ jobs:
               r = None
               try:
                   with open(archive_name, "rb") as fobj:
-                      # sendDocument — Telegram не сжимает файл
                       r = post(
                           f"https://api.telegram.org/bot{token}/sendDocument",
                           extra_timeout=600,
@@ -154,7 +149,6 @@ jobs:
                   break
 
               if r is not None and r.status_code not in (500, 502, 503, 504):
-                  # Не сетевая ошибка — повторять бессмысленно, причина уже в логе
                   break
               time.sleep(10)
 
@@ -166,3 +160,13 @@ jobs:
 
           print("Готово")
           EOF
+
+      - name: Планировщик — запуск следующего прогона через 9 минут
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "Пауза 9 минут перед следующим запуском..."
+          sleep 540
+          gh workflow run screenshot.yml --ref main
+          echo "Следующий прогон запущен"
