@@ -1,4 +1,3 @@
-import sys
 import random
 import time
 import datetime
@@ -10,10 +9,10 @@ from playwright.sync_api import sync_playwright
 
 # --- Список сайтов ---
 SITES = [
-    {"name": "Испания", "url": "https://www.blsspainrussia.ru/moscow/", "expand": None, "click_text": None, "mode": "weekly"},
-    {"name": "Германия", "url": "https://www.visametric.com/Russia/Germany/ru/p/sroki-rassmotrenia", "expand": "#collapse2", "click_text": None, "mode": "weekly"},
-    {"name": "Италия_1", "url": "https://italyvms.com/", "expand": None, "click_text": "Да", "mode": "weekly"},
-    {"name": "Италия_2", "url": "https://visa.almaviva-russia.ru/communications/details?id=1", "expand": None, "click_text": None, "mode": "weekly"},
+    {"name": "Испания", "url": "https://www.blsspainrussia.ru/moscow/", "expand": None, "click_text": None},
+    {"name": "Германия", "url": "https://www.visametric.com/Russia/Germany/ru/p/sroki-rassmotrenia", "expand": "#collapse2", "click_text": None},
+    {"name": "Италия_1", "url": "https://italyvms.com/", "expand": None, "click_text": "Да"},
+    {"name": "Италия_2", "url": "https://visa.almaviva-russia.ru/communications/details?id=1", "expand": None, "click_text": None},
     {
         "name": "Франция",
         # Сайт за Cloudflare. Google-прокси для него не работает, открываем оригинал:
@@ -22,14 +21,12 @@ SITES = [
         "extra_wait": 10,
         "expand": None,
         "click_text": None,
-        "mode": "weekly",
     },
     {
         "name": "Греция",
         "url": "https://ru-gr.gvcworld.eu/ru",
         "expand": None,
         "click_text": None,
-        "mode": "weekly",
         "extra_wait": 10,
         "engine": "firefox",
         # Ищем именно слайд про 45 дней — а не просто упоминание срока
@@ -40,7 +37,6 @@ SITES = [
         "url": "https://www.ru.emb-japan.go.jp/itpr_ru/visainfo.html",
         "expand": None,
         "click_text": None,
-        "mode": "monthly",
         "extra_wait": 8,
         "engine": "firefox",
     },
@@ -56,7 +52,6 @@ SITES = [
         "extra_wait": 5,       # даём переводчику время отрендерить страницу
         "expand": None,
         "click_text": None,
-        "mode": "monthly",
     },
 ]
 
@@ -64,11 +59,8 @@ BASE_DIR = pathlib.Path("screenshots")
 now = datetime.datetime.now(zoneinfo.ZoneInfo("Europe/Moscow"))
 timestamp = now.strftime("%Y-%m-%d_%H-%M")
 
-mode = sys.argv[1] if len(sys.argv) > 1 else "weekly"
-if mode not in ("weekly", "monthly"):
-    raise SystemExit(f"Неизвестный режим: {mode}. Доступны: weekly, monthly")
-
-sites = [s for s in SITES if s["mode"] == mode]
+# Снимаем все сайты при каждом запуске
+sites = SITES
 
 FONT_PATH = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 
@@ -482,4 +474,4 @@ for site in sites:
 
 with open("shots_list.txt", "w", encoding="utf-8") as f:
     f.write("\n".join(saved_files))
-print(f"Готово: {len(saved_files)} скриншотов, режим {mode}")
+print(f"Готово: {len(saved_files)} скриншотов")
