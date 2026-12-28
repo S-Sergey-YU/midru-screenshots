@@ -9,7 +9,7 @@ on:
         options: [weekly, monthly]
         default: weekly
   schedule:
-    - cron: "*/5 * * * *"    # ВРЕМЕННО: каждые 15 минут, для проверки
+    - cron: "*/07 * * * *"    # ВРЕМЕННО: каждые 15 минут, для проверки
 
 permissions:
   contents: write
