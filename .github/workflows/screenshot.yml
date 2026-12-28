@@ -1,70 +1,23 @@
-name: Screenshot
-
-on:
-  workflow_dispatch:   # точка входа: один ручной запуск включает цепочку
-
-permissions:
-  contents: write
-  actions: write       # право перезапускать самого себя
-
-concurrency:
-  group: screenshot
-  cancel-in-progress: false
-
-jobs:
-  screenshot:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Установка зависимостей
-        run: |
-          pip install playwright pillow requests
-          playwright install chromium firefox --with-deps
-
-      - name: Сделать скриншоты
-        run: python screenshot.py
-
-      - name: Сохранить скриншоты в репозиторий
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git pull --rebase || true
-          if [ -d screenshots ]; then
-            git add screenshots/
-            if git diff --cached --quiet; then
-              echo "Новых скриншотов нет, коммит не нужен"
-            else
-              git commit -m "Скриншоты $(date +'%Y-%m-%d %H:%M')"
-              git push || true
-              echo "Коммит выполнен (или попытка сделана)"
-            fi
-          else
-            echo "Папка screenshots не найдена — сохранять нечего"
-          fi
-
-      - name: Отправить скриншоты архивом в Telegram
-        if: success()
+      - name: Отправить архив на почту
+        if: steps.decide.outputs.immediate == 'true' && success()
         env:
-          TG_TOKEN: ${{ secrets.TG_TOKEN }}
-          TG_CHAT: ${{ secrets.TG_CHAT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
         run: |
-          pip install requests
           python - <<'EOF'
-          import os, time, zipfile, requests
+          import os, smtplib, ssl, zipfile
+          from email.message import EmailMessage
           from datetime import datetime, timedelta, timezone
 
-          token = os.environ.get("TG_TOKEN", "").strip()
-          chat = os.environ.get("TG_CHAT", "").strip()
+          smtp_user = os.environ.get("SMTP_USER", "").strip()
+          smtp_pass = os.environ.get("SMTP_PASS", "").strip()
+          recipients = [
+              "r.torosov@soglasie.ru",
+              "sergey.sadukhin@soglasie.ru",
+          ]
 
-          if not token or not chat:
-              print("ОШИБКА: не заданы TG_TOKEN или TG_CHAT")
+          if not smtp_user or not smtp_pass:
+              print("ОШИБКА: не заданы SMTP_USER или SMTP_PASS")
               raise SystemExit(0)
 
           moscow = timezone(timedelta(hours=3))
@@ -78,95 +31,51 @@ jobs:
               print(f"Не удалось прочитать shots_list.txt: {e}")
               files = []
 
-          print(f"Найдено файлов: {len(files)}")
-          for f in files:
-              print(f"  - {f} (есть на диске: {os.path.exists(f)})")
-
           if not files:
-              print("Скриншотов нет — отправлять нечего")
+              print("Скриншотов нет — письмо не отправляю")
               raise SystemExit(0)
 
           added = 0
           with zipfile.ZipFile(archive_name, "w", zipfile.ZIP_DEFLATED) as zf:
               for path in files:
-                  if not os.path.exists(path):
-                      print(f"Файл не найден, пропускаю: {path}")
-                      continue
-                  zf.write(path, path)
-                  added += 1
+                  if os.path.exists(path):
+                      zf.write(path, path)
+                      added += 1
 
           if added == 0:
-              print("В архив не попал ни один файл — отправлять нечего")
+              print("Файлов на диске нет — письмо не отправляю")
               raise SystemExit(0)
 
-          size_mb = os.path.getsize(archive_name) / (1024 * 1024)
-          print(f"Архив собран: {archive_name} ({added} файлов, {size_mb:.1f} МБ)")
+          msg = EmailMessage()
+          msg["From"] = smtp_user
+          msg["To"] = ", ".join(recipients)
+          msg["Subject"] = f"Скриншоты за {date_str} ({added} файлов)"
+          msg.set_content(
+              "Автоматическая рассылка скриншотов визовых центров.\n"
+              f"Дата: {date_str}. Во вложении архив с {added} файл(ами)."
+          )
+          with open(archive_name, "rb") as fobj:
+              msg.add_attachment(
+                  fobj.read(),
+                  maintype="application",
+                  subtype="zip",
+                  filename=archive_name,
+              )
 
-          def post(url, extra_timeout=180, **kwargs):
-              last_err = None
-              for attempt in range(1, 5):
-                  try:
-                      r = requests.post(url, timeout=extra_timeout, **kwargs)
-                      if r.status_code in (200, 201):
-                          return r
-                      if r.status_code == 429:
-                          try:
-                              wait = int(r.json().get("parameters", {}).get("retry_after", 10))
-                          except Exception:
-                              wait = 10
-                          print(f"429, жду {wait} сек")
-                          time.sleep(wait + 1)
-                          continue
-                      print(f"Ответ API: {r.status_code} {r.text[:200]}")
-                      return r
-                  except requests.RequestException as e:
-                      last_err = e
-                      print(f"Попытка {attempt}: {e}; пауза {5 * attempt} с")
-                      time.sleep(5 * attempt)
-              print(f"Все попытки исчерпаны: {last_err}")
-              return None
+          # Настройки для Яндекс Почты
+          smtp_server = "smtp.yandex.ru"
+          smtp_port = 465
 
-          sent = False
-          for attempt in range(3):
-              r = None
-              try:
-                  with open(archive_name, "rb") as fobj:
-                      r = post(
-                          f"https://api.telegram.org/bot{token}/sendDocument",
-                          extra_timeout=600,
-                          data={
-                              "chat_id": chat,
-                              "caption": f"Скриншоты за {date_str} ({added} файлов)",
-                          },
-                          files={"document": fobj},
-                      )
-              except Exception as e:
-                  print(f"  попытка {attempt + 1}: ошибка запроса: {e}")
+          try:
+              context = ssl.create_default_context()
+              with smtplib.SMTP_SSL(smtp_server, smtp_port, context=context, timeout=300) as server:
+                  server.login(smtp_user, smtp_pass)
+                  server.send_message(msg)
+              print(f"Письмо отправлено на: {', '.join(recipients)}")
+          except Exception as e:
+              print(f"ОШИБКА отправки письма: {e}")
+              raise
 
-              if r is not None and r.status_code == 200:
-                  sent = True
-                  print(f"{archive_name} -> 200")
-                  break
-
-              if r is not None and r.status_code not in (500, 502, 503, 504):
-                  break
-              time.sleep(10)
-
-          if not sent:
-              resp = getattr(r, "text", "")[:300] if r is not None else "ответа нет (таймаут?)"
-              print(f"НЕ ОТПРАВЛЕНО: {archive_name} — {resp}")
-          else:
-              os.remove(archive_name)
-
+          os.remove(archive_name)
           print("Готово")
           EOF
-
-      - name: Планировщик — запуск следующего прогона через 9 минут
-        if: success()
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          echo "Пауза 9 минут перед следующим запуском..."
-          sleep 540
-          gh workflow run screenshot.yml --ref main
-          echo "Следующий прогон запущен"
