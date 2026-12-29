@@ -106,7 +106,7 @@ jobs:
               raise SystemExit(0)
 
           added = 0
-          with zipfile.ZipFile(archive_name, "w", zipfile.ZIP_DEFLATED) as zf:
+          with zipfile.ZipFile(archive_name, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
               for path in files:
                   if not os.path.exists(path):
                       print(f"Файл не найден, пропускаю: {path}")
@@ -218,7 +218,7 @@ jobs:
               raise SystemExit(0)
 
           added = 0
-          with zipfile.ZipFile(archive_name, "w", zipfile.ZIP_DEFLATED) as zf:
+          with zipfile.ZipFile(archive_name, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
               for path in files:
                   if os.path.exists(path):
                       zf.write(path, path)
@@ -265,6 +265,7 @@ jobs:
         if: success()
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           python3 - <<'EOF'
           import datetime, zoneinfo
@@ -272,9 +273,9 @@ jobs:
           msk = zoneinfo.ZoneInfo("Europe/Moscow")
           now = datetime.datetime.now(msk)
 
-          # Ближайший вторник 08:00 МСК (weekday 1 = вторник)
+          # Ближайший вторник 10:30 МСК (weekday 1 = вторник)
           days_ahead = (1 - now.weekday()) % 7
-          target = now.replace(hour=8, minute=0, second=0, microsecond=0) + datetime.timedelta(days=days_ahead)
+          target = now.replace(hour=10, minute=30, second=0, microsecond=0) + datetime.timedelta(days=days_ahead)
           if target <= now:
               target += datetime.timedelta(days=7)
 
@@ -296,5 +297,5 @@ jobs:
           source scheduler_env
           echo "Пауза ${SLEEP_S} секунд..."
           sleep "$SLEEP_S"
-          gh workflow run screenshot.yml --ref main -f immediate=$IMMEDIATE
+          gh workflow run screenshot.yml --repo "$GH_REPO" --ref main -f immediate=$IMMEDIATE
           echo "Следующий прогон запущен"
